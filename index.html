@@ -1504,6 +1504,21 @@
     setTimeout(() => { aktywujSkanowanie('kod-towaru'); }, 100);
   }
 
+  // Operacja, której wynik jest nieznany (błąd połączenia). Ponowienie TEJ SAMEJ operacji
+  // wysyła to samo id_operacji, więc serwer jej nie zdubluje.
+  let operacjaBezPotwierdzenia = null; // { klucz, id }
+
+  function noweIdOperacji() {
+    const znaki = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    let id = "";
+    const losowe = (window.crypto && crypto.getRandomValues) ? crypto.getRandomValues(new Uint8Array(12)) : null;
+    for (let i = 0; i < 12; i++) {
+      const n = losowe ? losowe[i] : Math.floor(Math.random() * 256);
+      id += znaki[n % znaki.length];
+    }
+    return id;
+  }
+
   function wyslijDane(e) {
     e.preventDefault();
     schowajMenu();
@@ -1562,17 +1577,34 @@
       operator: zalogowanyUzytkownik
     };
 
+    const kluczOperacji = JSON.stringify(paczkaDanych);
+    if (!operacjaBezPotwierdzenia || operacjaBezPotwierdzenia.klucz !== kluczOperacji) {
+      operacjaBezPotwierdzenia = { klucz: kluczOperacji, id: noweIdOperacji() };
+    }
+    paczkaDanych.id_operacji = operacjaBezPotwierdzenia.id;
+
     fetch(GOOGLE_SCRIPT_URL, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams(paczkaDanych).toString()
     })
-    .then(res => res.json())
+    .then(res => res.text().then(txt => {
+      try { return JSON.parse(txt); }
+      catch (e) {
+        // Serwer zwrócił HTML (strona błędu Google) zamiast JSON – pokaż jej treść
+        const tmp = document.createElement('div');
+        tmp.innerHTML = txt;
+        const opis = (tmp.innerText || txt).replace(/\s+/g, ' ').trim().substring(0, 400);
+        throw new Error("HTTP " + res.status + ": " + opis);
+      }
+    }))
     .then(data => {
       btn.disabled = false;
       btn.innerText = "ZAPISZ OPERACJĘ (Enter)";
+      // Serwer odpowiedział – wynik znany, kolejna operacja dostanie nowe id
+      operacjaBezPotwierdzenia = null;
       if(data.status === "SUCCESS") {
-        statusBox.innerText = "🚀 ZAPISANO OPERACJĘ: " + data.id_ruchu;
+        statusBox.innerText = (data.juz_zapisane ? "✅ OPERACJA BYŁA JUŻ ZAPISANA: " : "🚀 ZAPISANO OPERACJĘ: ") + data.id_ruchu;
         statusBox.className = "alert alert-success mt-3 text-center fw-bold bg-success text-white border-0";
         statusBox.classList.remove('d-none');
         
@@ -1595,7 +1627,9 @@
       }
     })
     .catch(err => { 
-      alert("Błąd połączenia z bazą danych."); 
+      alert("Brak potwierdzenia z serwera – operacja MOGŁA się zapisać.\n\n" +
+            "Kliknij ZAPISZ ponownie BEZ zmieniania danych w formularzu: jeśli operacja jest już w bazie, " +
+            "nie zostanie zapisana drugi raz.\n\nSzczegóły: " + err.message);
       btn.disabled = false; 
       btn.innerText = "ZAPISZ OPERACJĘ (Enter)";
     });
