@@ -412,8 +412,22 @@ function doPost(e) {
     var ilosc = parseFloat(data.ilosc) || 1.0;
     var operator = data.operator || "";
 
+    // Ochrona przed duplikatami: aplikacja wysyła id_operacji, takie samo przy ponowieniu
+    // tej samej operacji. Jeśli ruch z tym id już jest w bazie – nie zapisujemy drugi raz.
+    var idOperacji = String(data.id_operacji || "").trim();
+    if (!/^[A-Za-z0-9]{6,40}$/.test(idOperacji)) idOperacji = "";
+    if (idOperacji) {
+      var istniejacy = znajdzRuchPoIdOperacji(idOperacji);
+      if (istniejacy) {
+        return ContentService.createTextOutput(JSON.stringify({
+          status: "SUCCESS", id_ruchu: istniejacy, juz_zapisane: true
+        })).setMimeType(ContentService.MimeType.JSON);
+      }
+      idRuchu += "-" + idOperacji;
+    }
+
     var wiersz = {
-      insertId: idRuchu,
+      insertId: idOperacji || idRuchu,
       json: {
         id_ruchu: String(idRuchu),
         data_czas: isoZlokalizowany,
@@ -594,8 +608,15 @@ function parsujWynikiBQ(queryResult) {
   return wynik;
 }
 
+// Zwraca arkusz roboczy WMS. Po migracji (funkcja przeniesDoNowegoArkusza)
+// ID nowego arkusza jest w Właściwościach skryptu pod kluczem WMS_SPREADSHEET_ID.
+function pobierzArkuszWMS() {
+  var id = PropertiesService.getScriptProperties().getProperty("WMS_SPREADSHEET_ID");
+  return id ? SpreadsheetApp.openById(id) : SpreadsheetApp.getActiveSpreadsheet();
+}
+
 function dodajDoKolejkiDruku(zplKod) {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var ss = pobierzArkuszWMS();
   var sheet = ss.getSheetByName("KOLEJKA_DRUKU") || ss.insertSheet("KOLEJKA_DRUKU");
   if (sheet.getLastRow() === 0) {
     sheet.appendRow(["ID_ZADANIA", "DATA_CZAS", "ZPL", "STATUS"]);
@@ -607,7 +628,7 @@ function dodajDoKolejkiDruku(zplKod) {
 }
 
 function pobierzINastepnyWydruk() {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var ss = pobierzArkuszWMS();
   var sheet = ss.getSheetByName("KOLEJKA_DRUKU");
   if (!sheet) return "";
   var data = sheet.getDataRange().getValues();
@@ -619,6 +640,15 @@ function pobierzINastepnyWydruk() {
     }
   }
   return "";
+}
+
+// Zwraca id_ruchu już zapisanego ruchu o danym id_operacji (lub null).
+// Zapytanie widzi także świeże wiersze z bufora strumieniowego BigQuery.
+function znajdzRuchPoIdOperacji(idOperacji) {
+  var sql = "SELECT id_ruchu FROM `" + BQ_PROJECT_ID + "." + BQ_DATASET_ID + "." + BQ_TABLE_ID + "` " +
+            "WHERE ENDS_WITH(id_ruchu, '-" + idOperacji + "') LIMIT 1";
+  var res = BigQuery.Jobs.query({ query: sql, useLegacySql: false }, BQ_PROJECT_ID);
+  return (res.rows && res.rows.length > 0) ? String(res.rows[0].f[0].v) : null;
 }
 
 function pobierzAktualnyStan(kod, polka) {
@@ -643,20 +673,20 @@ function pobierzAktualnyStan(kod, polka) {
   }
 }
 
+// Logi trafiają do dziennika Apps Script (Wykonania / Cloud Logging), NIE do arkusza –
+// zapis do karty "LOGI SCRIPTU" przepełnił limit 10 mln komórek arkusza.
 function zapiszLogDoArkusza(status, akcja, szczegoly) {
   try {
-    var ss = SpreadsheetApp.getActiveSpreadsheet();
-    var sheet = ss.getSheetByName("LOGI SCRIPTU") || ss.insertSheet("LOGI SCRIPTU");
-    if (sheet.getLastRow() === 0) {
-      sheet.appendRow(["DATA I GODZINA", "STATUS", "AKCJA", "SZCZEGÓŁY / DANE JSON"]);
-    }
-    sheet.appendRow([new Date(), status, akcja, szczegoly]);
+    var tekst = String(szczegoly || "");
+    if (tekst.length > 2000) tekst = tekst.substring(0, 2000) + "... [ucięto " + tekst.length + " znaków]";
+    var wpis = "[" + status + "] " + akcja + " | " + tekst;
+    if (status === "ERROR") console.error(wpis); else console.log(wpis);
   } catch (e) {}
 }
 
 function aktualizujArkuszStanow(kod, polka, typ, ilosc) {
   try {
-    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var ss = pobierzArkuszWMS();
     var sheet = ss.getSheetByName("STAN AKTUALNY") || ss.insertSheet("STAN AKTUALNY");
     if (sheet.getLastRow() === 0) {
       sheet.appendRow(["KOD TOWARU", "PÓŁKA / LOKALIZACJA", "STAN AKTUALNY"]);
@@ -678,4 +708,194 @@ function aktualizujArkuszStanow(kod, polka, typ, ilosc) {
       sheet.appendRow([kod, polka, ilosc]);
     }
   } catch (err) {}
+}
+
+// =====================================================================
+// RATUNEK: stary arkusz jest zablokowany ("document cannot be modified"),
+// więc kopiujemy wszystkie karty OPRÓCZ "LOGI SCRIPTU" do NOWEGO arkusza
+// i przełączamy na niego skrypt (Właściwość skryptu WMS_SPREADSHEET_ID).
+// Stary arkusz zostaje nietknięty (tylko odczyt).
+// Uruchom RĘCZNIE z edytora Apps Script, wynik w "Dzienniku wykonania".
+// =====================================================================
+// Można uruchamiać wielokrotnie: jeśli nowy arkusz już powstał (także w poprzednim,
+// przerwanym przebiegu), zostanie użyty ponownie i uzupełniony – nie powstanie drugi.
+function przeniesDoNowegoArkusza() {
+  var POMIN = ["LOGI SCRIPTU"];
+  var props = PropertiesService.getScriptProperties();
+  if (props.getProperty("WMS_SPREADSHEET_ID")) {
+    throw new Error("Migracja już wykonana: " + props.getProperty("WMS_SPREADSHEET_ID") +
+                    ". Usuń właściwość WMS_SPREADSHEET_ID, jeśli chcesz ją powtórzyć.");
+  }
+
+  var stary = SpreadsheetApp.getActiveSpreadsheet();
+  var nazwaNowego = stary.getName() + " (nowy)";
+
+  // 0. Znajdź nowy arkusz z poprzedniego przebiegu albo utwórz go
+  var nowy = null;
+  var idWToku = props.getProperty("WMS_MIGRACJA_NOWY_ID");
+  if (idWToku) {
+    nowy = SpreadsheetApp.openById(idWToku);
+  } else {
+    var pliki = DriveApp.getFilesByName(nazwaNowego), najnowszy = null;
+    while (pliki.hasNext()) {
+      var f = pliki.next();
+      if (f.isTrashed()) continue;
+      if (!najnowszy || f.getDateCreated() > najnowszy.getDateCreated()) najnowszy = f;
+    }
+    if (najnowszy) nowy = SpreadsheetApp.openById(najnowszy.getId());
+  }
+  if (nowy) {
+    console.log("Kontynuuję na istniejącym arkuszu: " + nowy.getUrl());
+  } else {
+    nowy = SpreadsheetApp.create(nazwaNowego);
+    nowy.getSheets()[0].setName("__TMP__");
+    console.log("Utworzono nowy arkusz: " + nowy.getUrl());
+  }
+  props.setProperty("WMS_MIGRACJA_NOWY_ID", nowy.getId());
+
+  // 1. Skopiuj karty, których jeszcze nie ma w nowym arkuszu
+  var pary = [];
+  stary.getSheets().forEach(function (src) {
+    var nazwa = src.getName();
+    if (POMIN.indexOf(nazwa) !== -1) { console.log("POMINIĘTO: " + nazwa); return; }
+    var dst = nowy.getSheetByName(nazwa);
+    if (dst) { pary.push([src, dst]); return; }
+    try {
+      dst = src.copyTo(nowy);
+      dst.setName(nazwa);
+      pary.push([src, dst]);
+      console.log("Skopiowano: " + nazwa + " (" + src.getLastRow() + " wierszy)");
+    } catch (e) {
+      console.error("BŁĄD kopiowania '" + nazwa + "': " + e);
+    }
+  });
+  var tmp = nowy.getSheetByName("__TMP__");
+  if (tmp && nowy.getSheets().length > 1) nowy.deleteSheet(tmp);
+
+  // 2. Odtwórz formuły – tylko komórki z formułami, porcjami, błąd jednej karty nie przerywa całości
+  var bledy = [];
+  pary.forEach(function (para) {
+    try {
+      odtworzFormuly(para[0], para[1]);
+    } catch (e) {
+      bledy.push(para[0].getName());
+      console.error("BŁĄD formuł w '" + para[0].getName() + "': " + e);
+    }
+  });
+
+  // 3. Przenieś nowy plik do folderu starego (jeśli się da)
+  try {
+    var folder = DriveApp.getFileById(stary.getId()).getParents().next();
+    DriveApp.getFileById(nowy.getId()).moveTo(folder);
+  } catch (e) {
+    console.warn("Nowy plik został w 'Mój dysk' (nie udało się przenieść): " + e);
+  }
+
+  // 4. Przełącz skrypt na nowy arkusz
+  props.setProperty("WMS_SPREADSHEET_ID", nowy.getId());
+  props.deleteProperty("WMS_MIGRACJA_NOWY_ID");
+  SpreadsheetApp.flush();
+  if (bledy.length) console.warn("Sprawdź ręcznie formuły w kartach: " + bledy.join(", "));
+  console.log("GOTOWE. Skrypt używa teraz: " + nowy.getUrl());
+}
+
+// =====================================================================
+// Przepina tabele zewnętrzne BigQuery (czytające z Arkusza Google) ze starego
+// arkusza na nowy. Szuka we WSZYSTKICH zbiorach danych projektu BQ_PROJECT_ID.
+// 1) Uruchom z TRYB_TESTOWY = true  -> tylko wypisze, co zmieni.
+// 2) Sprawdź dziennik, ustaw TRYB_TESTOWY = false i uruchom ponownie.
+// =====================================================================
+function przepnijTabeleBigQuery() {
+  var TRYB_TESTOWY = true;
+
+  var stary = SpreadsheetApp.getActiveSpreadsheet();
+  var nowyId = PropertiesService.getScriptProperties().getProperty("WMS_SPREADSHEET_ID");
+  if (!nowyId) throw new Error("Brak WMS_SPREADSHEET_ID – najpierw uruchom przeniesDoNowegoArkusza.");
+  var nowy = SpreadsheetApp.openById(nowyId);
+  var staryId = stary.getId();
+
+  // Mapa gid starej karty -> gid nowej karty (po nazwie), bo ID kart w nowym pliku są inne
+  var mapaGid = {};
+  stary.getSheets().forEach(function (sh) {
+    var n = nowy.getSheetByName(sh.getName());
+    if (n) mapaGid[String(sh.getSheetId())] = String(n.getSheetId());
+  });
+
+  var zbiory = (BigQuery.Datasets.list(BQ_PROJECT_ID, { all: true }).datasets || []);
+  var znaleziono = 0;
+  zbiory.forEach(function (ds) {
+    var dsId = ds.datasetReference.datasetId;
+    if (dsId.charAt(0) === "_") return; // ukryte, tymczasowe zbiory BigQuery
+    var res;
+    try {
+      res = BigQuery.Jobs.query({
+        query: "SELECT table_name, ddl FROM `" + BQ_PROJECT_ID + "." + dsId + ".INFORMATION_SCHEMA.TABLES` " +
+               "WHERE ddl LIKE '%" + staryId + "%'",
+        useLegacySql: false
+      }, BQ_PROJECT_ID);
+    } catch (e) {
+      console.warn("Pominięto zbiór " + dsId + ": " + e);
+      return;
+    }
+    (res.rows || []).forEach(function (row) {
+      var tabela = row.f[0].v, ddl = row.f[1].v;
+      znaleziono++;
+      var nowyDdl = ddl
+        .replace(/^CREATE (EXTERNAL TABLE|VIEW)/, "CREATE OR REPLACE $1")
+        .split(staryId).join(nowyId)
+        .replace(/gid=(\d+)/g, function (m, g) { return mapaGid[g] ? "gid=" + mapaGid[g] : m; });
+
+      console.log("=== " + dsId + "." + tabela + " ===\n" + nowyDdl);
+
+      // Karta wskazana w sheet_range musi istnieć w nowym arkuszu
+      var mZakres = ddl.match(/sheet_range\s*=\s*"([^"!]+)/);
+      if (mZakres && !nowy.getSheetByName(mZakres[1])) {
+        console.error("POMINIĘTO " + dsId + "." + tabela + ": w nowym arkuszu brak karty '" + mZakres[1] + "'");
+        return;
+      }
+      if (/gid=/.test(ddl) && Object.keys(mapaGid).length === 0) {
+        console.warn("Uwaga: URI zawiera gid, a nie udało się zmapować kart – sprawdź ręcznie.");
+      }
+      if (!TRYB_TESTOWY) {
+        try {
+          BigQuery.Jobs.query({ query: nowyDdl, useLegacySql: false }, BQ_PROJECT_ID);
+          console.log("PRZEPIĘTO: " + dsId + "." + tabela);
+        } catch (e) {
+          console.error("BŁĄD przepinania " + dsId + "." + tabela + ": " + e);
+        }
+      }
+    });
+  });
+
+  console.log(znaleziono === 0
+    ? "Nie znaleziono w BigQuery żadnych tabel czytających ze starego arkusza."
+    : (TRYB_TESTOWY ? "TRYB TESTOWY – nic nie zmieniono. Znaleziono: " + znaleziono +
+                      ". Ustaw TRYB_TESTOWY = false i uruchom ponownie."
+                    : "Zakończono. Przetworzono tabel: " + znaleziono));
+}
+
+// Wpisuje formuły ze starej karty do nowej – tylko w komórkach, które mają formułę,
+// grupując sąsiednie komórki w wierszu i robiąc przerwy, żeby nie przeciążyć usługi.
+function odtworzFormuly(src, dst) {
+  var lastR = src.getLastRow(), lastC = src.getLastColumn();
+  if (lastR === 0 || lastC === 0) return;
+  var formuly = src.getRange(1, 1, lastR, lastC).getFormulas();
+  var obecne = dst.getRange(1, 1, Math.min(lastR, dst.getMaxRows()), Math.min(lastC, dst.getMaxColumns())).getFormulas();
+  var licznik = 0;
+  for (var r = 0; r < formuly.length; r++) {
+    var c = 0;
+    while (c < lastC) {
+      if (!formuly[r][c]) { c++; continue; }
+      var start = c;
+      while (c < lastC && formuly[r][c]) c++;
+      var odcinek = [formuly[r].slice(start, c)];
+      var obecnyOdcinek = (obecne[r] || []).slice(start, c);
+      if (obecnyOdcinek.join("\u0001") !== odcinek[0].join("\u0001")) {
+        dst.getRange(r + 1, start + 1, 1, c - start).setFormulas(odcinek);
+        licznik++;
+        if (licznik % 200 === 0) { SpreadsheetApp.flush(); Utilities.sleep(500); }
+      }
+    }
+  }
+  if (licznik) console.log("Odtworzono formuły: " + src.getName() + " (" + licznik + " zakresów)");
 }
