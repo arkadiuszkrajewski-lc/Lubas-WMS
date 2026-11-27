@@ -296,7 +296,7 @@
       <div class="form-group-custom">
         <label class="form-label fw-bold small text-secondary mb-1">4. ILOŚĆ:</label>
         <div class="input-group">
-          <input type="number" id="ilosc" class="form-control wielki-input input-form-field" value="" min="0.01" step="any" placeholder="Wpisz ilość" style="border-top-right-radius:0; border-bottom-right-radius:0;" required onfocus="schowajAparat()">
+          <input type="text" inputmode="decimal" autocomplete="off" pattern="^\s*\d+([.,]\d{1,2})?\s*$" title="Liczba > 0, maks. 2 miejsca po przecinku (np. 2,5 lub 12.75)" id="ilosc" class="form-control wielki-input input-form-field" value="" placeholder="Wpisz ilość" style="border-top-right-radius:0; border-bottom-right-radius:0;" required onfocus="schowajAparat()">
           <span class="input-group-text input-group-text-jm" id="badge-jednostka-miary">szt.</span>
         </div>
       </div>
@@ -1534,6 +1534,17 @@
       return;
     }
 
+    // Ilość: akceptujemy przecinek i kropkę, maks. 2 miejsca po przecinku (kg, l, m...)
+    const iloscTekst = document.getElementById('ilosc').value.trim().replace(/\s/g, '').replace(',', '.');
+    if (!/^\d+(\.\d{1,2})?$/.test(iloscTekst) || parseFloat(iloscTekst) <= 0) {
+      alert("Nieprawidłowa ilość. Podaj liczbę większą od 0, maks. 2 miejsca po przecinku (np. 2,5 lub 12,75).");
+      btn.disabled = false;
+      btn.innerText = "ZAPISZ OPERACJĘ (Enter)";
+      document.getElementById('ilosc').focus();
+      return;
+    }
+    const iloscWartosc = (Math.round(parseFloat(iloscTekst) * 100) / 100).toString();
+
     let tryb = document.getElementById('operacja').value;
     let polkaValue = document.getElementById('polka').value.trim();
     let polkaDoValue = document.getElementById('polka-do').value.trim();
@@ -1573,7 +1584,7 @@
       Do_Lokalizacji: doLok,
       towar: document.getElementById('kod-towaru').value.trim(),
       pracownik: pracownikValue,
-      ilosc: document.getElementById('ilosc').value,
+      ilosc: iloscWartosc,
       operator: zalogowanyUzytkownik
     };
 
