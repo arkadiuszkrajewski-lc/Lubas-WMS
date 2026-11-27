@@ -285,7 +285,7 @@ function doPost(e) {
       if (resPolki.rows && resPolki.rows.length > 0) {
         for (var i = 0; i < resPolki.rows.length; i++) {
           var p = String(resPolki.rows[i].f[0].v);
-          var s = parseFloat(resPolki.rows[i].f[1].v) || 0;
+          var s = Math.round((parseFloat(resPolki.rows[i].f[1].v) || 0) * 100) / 100;
           lokalizacje.push({ polka: p, ilosc: s });
           sumaOgolna += s;
         }
@@ -295,7 +295,7 @@ function doPost(e) {
         status: "SUCCESS",
         kod: kodTowaruSearch,
         nazwa: nazwa,
-        suma: sumaOgolna,
+        suma: Math.round(sumaOgolna * 100) / 100,
         lokalizacje: lokalizacje
       })).setMimeType(ContentService.MimeType.JSON);
     }
@@ -409,7 +409,15 @@ function doPost(e) {
     var isoZlokalizowany = teraz.toISOString().replace('T', ' ').substring(0, 19);
 
     var idRuchu = "RUCH-" + Utilities.formatDate(teraz, "GMT", "yyyyMMdd-HHmmss");
-    var ilosc = parseFloat(data.ilosc) || 1.0;
+    // Ilość może być dziesiętna (kg, l, m...) – przecinek lub kropka, zaokrąglenie do 2 miejsc
+    var iloscTekst = String(data.ilosc || "").replace(/\s/g, "").replace(",", ".");
+    if (!/^\d+(\.\d+)?$/.test(iloscTekst)) {
+      throw new Error("Nieprawidłowa ilość: '" + data.ilosc + "'. Podaj liczbę, maks. 2 miejsca po przecinku.");
+    }
+    var ilosc = Math.round(parseFloat(iloscTekst) * 100) / 100;
+    if (!(ilosc > 0)) {
+      throw new Error("Ilość musi być większa od 0.");
+    }
     var operator = data.operator || "";
 
     // Ochrona przed duplikatami: aplikacja wysyła id_operacji, takie samo przy ponowieniu
@@ -665,7 +673,7 @@ function pobierzAktualnyStan(kod, polka) {
     `;
     var res = BigQuery.Jobs.query({ query: sqlQuery, useLegacySql: false }, BQ_PROJECT_ID);
     if (res.rows && res.rows.length > 0 && res.rows[0].f[0].v !== null) {
-      return parseFloat(res.rows[0].f[0].v) || 0;
+      return Math.round((parseFloat(res.rows[0].f[0].v) || 0) * 100) / 100;
     }
     return 0;
   } catch (err) {
@@ -697,7 +705,7 @@ function aktualizujArkuszStanow(kod, polka, typ, ilosc) {
     for (var i = 1; i < dane.length; i++) {
       if (dane[i][0] == kod && dane[i][1] == polka) {
         var staryStan = parseFloat(dane[i][2]) || 0;
-        var nowyStan = staryStan + zmiana;
+        var nowyStan = Math.round((staryStan + zmiana) * 100) / 100;
         if (nowyStan < 0) nowyStan = 0;
         sheet.getRange(i + 1, 3).setValue(nowyStan);
         znaleziono = true;
