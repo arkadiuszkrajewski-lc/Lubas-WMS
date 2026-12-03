@@ -214,6 +214,14 @@
             <input type="radio" class="btn-check" name="main-nav" id="tab-przesuniecie" onclick="przelaczGlownyModul('Przesunięcie', '🟡 TRYB: PRZESUNIĘCIE')">
             <label class="kafelek-menu" for="tab-przesuniecie">🟡 PRZESUNIĘCIE</label>
           </div>
+          <div>
+            <input type="radio" class="btn-check" name="main-nav" id="tab-wypozyczenie" onclick="przelaczGlownyModul('Wypożyczenie', '🤝 TRYB: WYPOŻYCZENIE')">
+            <label class="kafelek-menu" for="tab-wypozyczenie">🤝 WYPOŻYCZENIE</label>
+          </div>
+          <div>
+            <input type="radio" class="btn-check" name="main-nav" id="tab-zwrot" onclick="przelaczGlownyModul('Zwrot', '↩️ TRYB: ZWROT WYPOŻYCZENIA')">
+            <label class="kafelek-menu" for="tab-zwrot">↩️ ZWROT</label>
+          </div>
           
           <div id="box-kafelek-mwg" style="display: none;">
             <input type="radio" class="btn-check" name="main-nav" id="tab-mwg-foto" onclick="przelaczGlownyModul('MWG Foto', '📸 FOTODOKUMENTACJA (MWG)')">
@@ -286,7 +294,7 @@
       </div>
 
       <div class="form-group-custom" id="sekcja-pracownik">
-        <label class="form-label fw-bold small text-secondary mb-1">3. PRACOWNIK (Imię i Nazwisko):</label>
+        <label id="label-pracownik" class="form-label fw-bold small text-secondary mb-1">3. PRACOWNIK (Imię i Nazwisko):</label>
         <div class="input-group">
           <input type="text" id="pracownik" class="form-control wielki-input input-form-field" placeholder="Wpisz lub skanuj pełne Imię i Nazwisko" onclick="aktywujSkanowanie('pracownik')">
           <button class="btn btn-outline-danger" type="button" onclick="wyczyscPole('pracownik')">❌</button>
@@ -975,6 +983,26 @@
         } else {
           listContainer.innerHTML = `<div class="alert alert-warning text-center fw-bold mt-2">⚠️ Brak towaru na fizycznych półkach magazynu.</div>`;
         }
+
+        if (data.wypozyczenia && data.wypozyczenia.length > 0) {
+          let naglowek = document.createElement('div');
+          naglowek.className = "fw-bold text-warning mt-3 mb-1";
+          naglowek.innerText = "🤝 WYPOŻYCZONE:";
+          listContainer.appendChild(naglowek);
+          data.wypozyczenia.forEach(item => {
+            let el = document.createElement('div');
+            el.className = "karta-lokalizacji";
+            let osoba = document.createElement('span');
+            osoba.className = "fw-bold text-warning";
+            osoba.innerText = "👤 " + item.osoba;
+            let ile = document.createElement('span');
+            ile.className = "badge bg-warning text-dark fs-6";
+            ile.innerText = item.ilosc;
+            el.appendChild(osoba);
+            el.appendChild(ile);
+            listContainer.appendChild(el);
+          });
+        }
       } else { alert("Błąd pobierania danych."); }
     })
     .catch(err => {
@@ -1366,7 +1394,9 @@
       document.getElementById('instrukcja-skanu').innerText = "📦 Zeskanuj numer wysyłki";
       document.getElementById('instrukcja-skanu').className = "alert alert-info text-center fw-bold small text-dark";
     } else if(poleId === 'polka') {
-      document.getElementById('instrukcja-skanu').innerText = "📍 KROK 2: Zeskanuj kod QR PÓŁKI (ŹRÓDŁOWA)";
+      document.getElementById('instrukcja-skanu').innerText = (trybOperacji === 'Zwrot' || trybOperacji === 'Przyjęcie')
+        ? "📍 KROK 2: Zeskanuj kod QR PÓŁKI (DOCELOWEJ)"
+        : "📍 KROK 2: Zeskanuj kod QR PÓŁKI (ŹRÓDŁOWA)";
       document.getElementById('instrukcja-skanu').className = "alert alert-info text-center fw-bold small text-dark";
     } else if(poleId === 'polka-do') {
       document.getElementById('instrukcja-skanu').innerText = "📍 KROK 2b: Zeskanuj kod QR PÓŁKI DOCELOWEJ";
@@ -1413,7 +1443,7 @@
         } else if (celInput === 'polka' && tryb === 'Wydanie Regał') {
           schowajAparat();
           document.getElementById('strefa-select').focus();
-        } else if (celInput === 'polka' && tryb === 'Wydanie Osoba') {
+        } else if (celInput === 'polka' && (tryb === 'Wydanie Osoba' || tryb === 'Wypożyczenie' || tryb === 'Zwrot')) {
           aktywujSkanowanie('pracownik');
         } else {
           schowajAparat();
@@ -1464,8 +1494,20 @@
     const inputPolkaDo = document.getElementById('polka-do');
     const inputPracownik = document.getElementById('pracownik');
     const selectStrefa = document.getElementById('strefa-select');
+    const labelPracownik = document.getElementById('label-pracownik');
+    labelPracownik.innerText = "3. PRACOWNIK (Imię i Nazwisko):";
 
-    if (tryb === 'Przyjęcie') {
+    if (tryb === 'Wypożyczenie' || tryb === 'Zwrot') {
+      sekcjaPracownik.style.display = 'block';
+      sekcjaPolkaDo.style.display = 'none';
+      sekcjaListaStref.style.display = 'none';
+      labelPolkaZ.innerText = (tryb === 'Zwrot') ? "2. PÓŁKA, NA KTÓRĄ WRACA TOWAR:" : "2. PÓŁKA, Z KTÓREJ WYDAJESZ:";
+      labelPracownik.innerText = (tryb === 'Zwrot') ? "3. KTO ODDAJE (Imię i Nazwisko):" : "3. KOMU WYPOŻYCZASZ (Imię i Nazwisko):";
+      inputPracownik.setAttribute('required', 'true');
+      inputPolkaDo.removeAttribute('required');
+      selectStrefa.removeAttribute('required');
+
+    } else if (tryb === 'Przyjęcie') {
       sekcjaPracownik.style.display = 'none';
       sekcjaPolkaDo.style.display = 'none';
       sekcjaListaStref.style.display = 'none';
@@ -1575,6 +1617,14 @@
       zLok = polkaValue;
       doLok = wybranaStrefa;
       pracownikValue = wybranaStrefa;
+    } else if (tryb === "Wypożyczenie") {
+      zLok = polkaValue;
+      doLok = "WYPOŻYCZONE";
+      pracownikValue = document.getElementById('pracownik').value.trim();
+    } else if (tryb === "Zwrot") {
+      zLok = "WYPOŻYCZONE";
+      doLok = polkaValue;
+      pracownikValue = document.getElementById('pracownik').value.trim();
     }
 
     const paczkaDanych = {
