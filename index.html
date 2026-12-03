@@ -177,7 +177,7 @@
 
 <div class="container-fluid py-2 px-2 px-md-4 app-viewport mode-mobile" id="main-wrapper">
   <div class="naglowek-operatora">
-    <h5 class="fw-bold m-0">LUBAS WMS <span class="text-info fw-bold" style="font-size:0.8rem;">v5.61</span></h5>
+    <h5 class="fw-bold m-0">LUBAS WMS <span class="text-info fw-bold" style="font-size:0.8rem;">v5.63</span></h5>
     <div class="naglowek-operatora-prawa">
       <div class="row-ops">
         <span id="user-badge" class="badge bg-success p-2" style="font-size: 0.75rem;">---</span>
@@ -221,6 +221,10 @@
           <div>
             <input type="radio" class="btn-check" name="main-nav" id="tab-zwrot" onclick="przelaczGlownyModul('Zwrot', '↩️ TRYB: ZWROT WYPOŻYCZENIA')">
             <label class="kafelek-menu" for="tab-zwrot">↩️ ZWROT</label>
+          </div>
+          <div>
+            <input type="radio" class="btn-check" name="main-nav" id="tab-lista-wyp" onclick="przelaczGlownyModul('Lista Wypożyczeń', '📋 WYPOŻYCZALNIA')">
+            <label class="kafelek-menu text-warning" for="tab-lista-wyp" style="border-color: rgba(245, 158, 11, 0.3);">📋 WYPOŻYCZALNIA</label>
           </div>
           
           <div id="box-kafelek-mwg" style="display: none;">
@@ -368,6 +372,22 @@
     </div>
   </div>
 
+  <div id="sekcja-lista-wyp" class="modern-card p-3" style="display: none; border: 1px solid rgba(245, 158, 11, 0.3);">
+    <h5 class="fw-bold text-warning mb-3">🔎 Sprawdź osobę</h5>
+    <div class="input-group mb-2">
+      <input type="text" id="wyp-osoba" class="form-control wielki-input input-form-field" placeholder="Nazwisko lub skan etykiety" onfocus="schowajAparat()" onkeydown="if(event.key==='Enter'){event.preventDefault();sprawdzOsobeWypozyczenia();}">
+      <button class="btn btn-outline-info" type="button" onclick="aktywujSkanowanie('wyp-osoba')" title="Zeskanuj etykietę pracownika">📷</button>
+      <button class="btn btn-outline-danger" type="button" onclick="wyczyscPole('wyp-osoba'); document.getElementById('wyp-osoba-wynik').innerHTML='';">❌</button>
+    </div>
+    <button type="button" onclick="sprawdzOsobeWypozyczenia()" class="btn btn-info w-100 py-2 fw-bold btn-modern text-dark mb-2">Co ma ta osoba?</button>
+    <div id="wyp-osoba-wynik" class="mb-4"></div>
+
+    <h5 class="fw-bold text-warning mb-3 pt-3 border-top border-secondary">📋 Wszystko aktualnie wypożyczone</h5>
+    <input type="text" id="lista-wyp-filtr" class="form-control input-form-field mb-2" placeholder="Filtruj: osoba, kod lub nazwa towaru" oninput="renderujListeWypozyczen()" onfocus="schowajAparat()">
+    <button type="button" id="btn-lista-wyp" onclick="zaladujListeWypozyczen()" class="btn btn-warning w-100 py-2 fw-bold btn-modern text-dark mb-3">🔄 Odśwież</button>
+    <div id="lista-wyp-wyniki"></div>
+  </div>
+
   <div id="sekcja-druku" class="modern-card p-3" style="display: none; border: 1px solid rgba(56, 189, 248, 0.3);">
     <div class="p-3 mb-4 rounded-3" style="background: rgba(15, 23, 42, 0.7); border: 1px solid rgba(255,255,255,0.12);">
       <div class="form-check form-switch d-flex align-items-center justify-content-between p-0">
@@ -494,6 +514,38 @@
             </table>
           </div>
         </div>
+      </div>
+    </div>
+
+    <div class="modern-card p-3 mt-4" style="border: 1px solid rgba(245, 158, 11, 0.3);">
+      <h5 class="fw-bold text-warning mb-3" style="font-size: 0.95rem;">🤝 Wypożyczalnia – stan bieżący</h5>
+      <div class="dash-kpi-row">
+        <div class="kpi-card-dash">
+          <div class="kpi-title-dash">Wypożyczone pozycje</div>
+          <div id="kpi-wyp-pozycje" class="kpi-val-dash text-warning">0</div>
+          <div class="small text-muted" style="font-size:0.75rem;">Osoba + towar, jeszcze nie oddane</div>
+        </div>
+        <div class="kpi-card-dash">
+          <div class="kpi-title-dash">Osoby z wypożyczeniami</div>
+          <div id="kpi-wyp-osoby" class="kpi-val-dash text-info">0</div>
+          <div class="small text-muted" style="font-size:0.75rem;">Mają coś u siebie</div>
+        </div>
+        <div class="kpi-card-dash">
+          <div class="kpi-title-dash">Najdłużej trzymane</div>
+          <div id="kpi-wyp-najdluzej" class="kpi-val-dash text-danger">—</div>
+          <div class="small text-muted" style="font-size:0.75rem;">Od ostatniego wypożyczenia</div>
+        </div>
+        <div class="kpi-card-dash">
+          <div class="kpi-title-dash">Ostatnie 30 dni</div>
+          <div id="kpi-wyp-30dni" class="kpi-val-dash text-success">0 / 0</div>
+          <div class="small text-muted" style="font-size:0.75rem;">Wypożyczeń / zwrotów</div>
+        </div>
+      </div>
+      <div class="table-responsive" style="max-height: 400px; overflow-y: auto;">
+        <table class="table-dash">
+          <thead><tr><th>OSOBA</th><th>TOWAR</th><th>ILOŚĆ</th><th>OD KIEDY</th><th>DNI</th></tr></thead>
+          <tbody id="tbody-wypozyczalnia"><tr><td colspan="5" class="text-center text-muted py-3">Ładowanie danych...</td></tr></tbody>
+        </table>
       </div>
     </div>
   </div>
@@ -728,6 +780,7 @@
     const sekcjaSzukaj = document.getElementById('sekcja-szukaj');
     const sekcjaRaporty = document.getElementById('sekcja-raporty');
     const sekcjaFotoMWG = document.getElementById('sekcja-mwg-foto');
+    const sekcjaListaWyp = document.getElementById('sekcja-lista-wyp');
     const mainWrapper = document.getElementById('main-wrapper');
     const btnTorch = document.getElementById('btn-torch');
     const instrukcjaSkanu = document.getElementById('instrukcja-skanu');
@@ -737,8 +790,13 @@
     sekcjaSzukaj.style.display = 'none';
     sekcjaRaporty.style.display = 'none';
     if(sekcjaFotoMWG) sekcjaFotoMWG.style.display = 'none';
+    if(sekcjaListaWyp) sekcjaListaWyp.style.display = 'none';
 
-    if (modul === 'MWG Foto') {
+    if (modul === 'Lista Wypożyczeń') {
+      mainWrapper.className = "container-fluid py-2 px-2 px-md-4 app-viewport mode-mobile";
+      sekcjaListaWyp.style.display = 'block';
+      zaladujListeWypozyczen();
+    } else if (modul === 'MWG Foto') {
       mainWrapper.className = "container-fluid py-2 px-2 px-md-4 app-viewport mode-mobile";
       if(sekcjaFotoMWG) sekcjaFotoMWG.style.display = 'block';
     } else if (modul === 'Wydruki') {
@@ -774,6 +832,7 @@
     .then(data => {
       if(data.status === "SUCCESS") {
         renderujMakietaDashboard(data.stany || [], data.braki || [], data.obszary || [], data.pracownicy || [], data.rotacja || []);
+        zaladujRaportWypozyczalni();
       } else { 
         alert("❌ SZCZEGÓŁY BŁĘDU Z BIGQUERY:\n" + (data.message || "Nieznany błąd.")); 
       }
@@ -943,6 +1002,169 @@
     } else {
       kpiBrakiCard.classList.remove('kpi-card-alert');
     }
+  }
+
+  let listaWypozyczen = [];
+  let listaWypozyczenZaladowana = false;
+
+  function pobierzListeWypozyczen() {
+    return fetch(GOOGLE_SCRIPT_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ akcja: "lista_wypozyczen" }).toString()
+    })
+    .then(res => res.json())
+    .then(data => {
+      if (data.status !== "SUCCESS") throw new Error(data.message || "Nieznany błąd");
+      listaWypozyczen = data.wypozyczenia || [];
+      listaWypozyczenZaladowana = true;
+      return data;
+    });
+  }
+
+  function zaladujListeWypozyczen() {
+    const btn = document.getElementById('btn-lista-wyp');
+    btn.disabled = true;
+    btn.innerText = "Pobieram...";
+    pobierzListeWypozyczen()
+      .then(() => {
+        renderujListeWypozyczen();
+        if (document.getElementById('wyp-osoba').value.trim()) sprawdzOsobeWypozyczenia();
+      })
+      .catch(err => alert("Błąd pobierania listy wypożyczeń:\n" + err.message))
+      .finally(() => { btn.disabled = false; btn.innerText = "🔄 Odśwież"; });
+  }
+
+  // Porównanie bez wielkości liter i polskich znaków ("Kowalski" = "kowalski", "Łukasz" = "lukasz")
+  function normalizujTekst(t) {
+    return String(t || "").toLowerCase().replace(/ł/g, "l").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/\s+/g, " ").trim();
+  }
+
+  function sprawdzOsobeWypozyczenia() {
+    const szukane = normalizujTekst(document.getElementById('wyp-osoba').value);
+    const box = document.getElementById('wyp-osoba-wynik');
+    box.innerHTML = "";
+    if (szukane.length < 2) { alert("Wpisz co najmniej 2 litery nazwiska albo zeskanuj etykietę."); return; }
+
+    if (!listaWypozyczenZaladowana) {
+      box.innerHTML = `<div class="text-secondary small">Pobieram dane...</div>`;
+      pobierzListeWypozyczen()
+        .then(() => { renderujListeWypozyczen(); sprawdzOsobeWypozyczenia(); })
+        .catch(err => { box.innerHTML = ""; alert("Błąd pobierania danych:\n" + err.message); });
+      return;
+    }
+
+    // Każde słowo z pola musi wystąpić w imieniu i nazwisku (kolejność dowolna)
+    const slowa = szukane.split(" ");
+    const pozycje = listaWypozyczen.filter(p => {
+      const osoba = normalizujTekst(p.osoba);
+      return slowa.every(s => osoba.includes(s));
+    });
+
+    if (pozycje.length === 0) {
+      box.innerHTML = `<div class="alert alert-success text-center fw-bold mb-0">✅ Ta osoba nie ma nic wypożyczonego.</div>`;
+      return;
+    }
+    rysujPozycjeWypozyczen(box, pozycje);
+  }
+
+  function rysujPozycjeWypozyczen(box, pozycje) {
+    const grupy = {};
+    pozycje.forEach(p => { (grupy[p.osoba] = grupy[p.osoba] || []).push(p); });
+
+    Object.keys(grupy).forEach(osoba => {
+      const naglowek = document.createElement('div');
+      naglowek.className = "fw-bold text-warning mt-3 mb-2";
+      naglowek.innerText = "👤 " + osoba + " (" + grupy[osoba].length + ")";
+      box.appendChild(naglowek);
+
+      grupy[osoba].forEach(p => {
+        const karta = document.createElement('div');
+        karta.className = "karta-lokalizacji";
+        const lewa = document.createElement('div');
+        const kod = document.createElement('div');
+        kod.className = "fw-bold text-info";
+        kod.innerText = p.towar;
+        const nazwa = document.createElement('div');
+        nazwa.className = "small text-white";
+        nazwa.innerText = p.nazwa;
+        const data = document.createElement('div');
+        data.className = "small text-secondary";
+        data.innerText = p.od_kiedy ? "od " + p.od_kiedy : "";
+        lewa.appendChild(kod);
+        lewa.appendChild(nazwa);
+        lewa.appendChild(data);
+        const ile = document.createElement('span');
+        ile.className = "badge bg-warning text-dark fs-6 ms-2";
+        ile.innerText = p.ilosc + " " + p.jm;
+        karta.appendChild(lewa);
+        karta.appendChild(ile);
+        box.appendChild(karta);
+      });
+    });
+  }
+
+  function renderujListeWypozyczen() {
+    const box = document.getElementById('lista-wyp-wyniki');
+    const filtr = document.getElementById('lista-wyp-filtr').value.trim().toLowerCase();
+    const pozycje = listaWypozyczen.filter(p =>
+      !filtr || (p.osoba + " " + p.towar + " " + p.nazwa).toLowerCase().includes(filtr));
+
+    box.innerHTML = "";
+    if (pozycje.length === 0) {
+      box.innerHTML = `<div class="alert alert-secondary text-center fw-bold">${listaWypozyczen.length ? "Brak wyników dla filtra." : "Nic nie jest obecnie wypożyczone."}</div>`;
+      return;
+    }
+
+    rysujPozycjeWypozyczen(box, pozycje);
+  }
+
+  // ===== Raport wypożyczalni w "Raporty & Analityka" =====
+  function dniOd(dataTekst) {
+    if (!dataTekst) return null;
+    const d = new Date(dataTekst.replace(" ", "T"));
+    if (isNaN(d)) return null;
+    return Math.max(0, Math.floor((Date.now() - d.getTime()) / 86400000));
+  }
+
+  function zaladujRaportWypozyczalni() {
+    const tbody = document.getElementById('tbody-wypozyczalnia');
+    pobierzListeWypozyczen()
+      .then(data => {
+        const lista = listaWypozyczen.slice();
+        const osoby = new Set(lista.map(p => p.osoba));
+        const dni = lista.map(p => dniOd(p.od_kiedy)).filter(d => d !== null);
+        const st = data.statystyki || {};
+        document.getElementById('kpi-wyp-pozycje').innerText = lista.length;
+        document.getElementById('kpi-wyp-osoby').innerText = osoby.size;
+        document.getElementById('kpi-wyp-najdluzej').innerText = dni.length ? Math.max(...dni) + " dni" : "—";
+        document.getElementById('kpi-wyp-30dni').innerText = (st.wypozyczen_30 || 0) + " / " + (st.zwrotow_30 || 0);
+
+        // Najdłużej trzymane na górze
+        lista.sort((a, b) => (dniOd(b.od_kiedy) || 0) - (dniOd(a.od_kiedy) || 0));
+        tbody.innerHTML = "";
+        if (lista.length === 0) {
+          tbody.innerHTML = `<tr><td colspan="5" class="text-center text-muted py-3">Nic nie jest obecnie wypożyczone.</td></tr>`;
+          return;
+        }
+        lista.forEach(p => {
+          const d = dniOd(p.od_kiedy);
+          const tr = document.createElement('tr');
+          const komorki = [
+            { t: p.osoba, c: "fw-bold text-warning" },
+            { t: p.towar + (p.nazwa ? " – " + p.nazwa : ""), c: "small" },
+            { t: p.ilosc + " " + p.jm, c: "fw-bold text-white" },
+            { t: p.od_kiedy || "—", c: "text-secondary small" },
+            { t: d === null ? "—" : d, c: "fw-bold " + (d >= 30 ? "text-danger" : (d >= 7 ? "text-warning" : "text-success")) }
+          ];
+          komorki.forEach(k => { const td = document.createElement('td'); td.className = k.c; td.innerText = k.t; tr.appendChild(td); });
+          tbody.appendChild(tr);
+        });
+      })
+      .catch(err => {
+        tbody.innerHTML = `<tr><td colspan="5" class="text-center text-danger py-3"></td></tr>`;
+        tbody.querySelector('td').innerText = "Błąd pobierania wypożyczeń: " + err.message;
+      });
   }
 
   function sprawdzLokalizacjeTowaru() {
@@ -1378,6 +1600,7 @@
 
     const inputMwg = document.getElementById('mwg-nr-zamowienia');
     if(inputMwg) inputMwg.classList.remove('skan-aktywny');
+    document.getElementById('wyp-osoba')?.classList.remove('skan-aktywny');
 
     const el = document.getElementById(poleId);
     if(el) el.classList.add('skan-aktywny');
@@ -1436,6 +1659,9 @@
         } else if (celInput === 'search-towar-kod') {
           schowajAparat();
           sprawdzLokalizacjeTowaru();
+        } else if (celInput === 'wyp-osoba') {
+          schowajAparat();
+          sprawdzOsobeWypozyczenia();
         } else if (celInput === 'kod-towaru') {
           aktywujSkanowanie('polka');
         } else if (celInput === 'polka' && tryb === 'Przesunięcie') {
@@ -1482,7 +1708,8 @@
 
       const inputMwg = document.getElementById('mwg-nr-zamowienia');
       if(inputMwg) inputMwg.classList.remove('skan-aktywny');
-    }); 
+      document.getElementById('wyp-osoba')?.classList.remove('skan-aktywny');
+    });
   }
 
   function ustawTryb(tryb) {
