@@ -355,6 +355,65 @@ function doPost(e) {
     }
 
     // ==========================================
+    // 3B. LISTA WSZYSTKICH AKTUALNYCH WYPOŻYCZEŃ
+    // ==========================================
+    if (data.akcja === "lista_wypozyczen") {
+      var sqlLista = `
+        WITH saldo AS (
+          SELECT
+            TRIM(pracownik) AS osoba,
+            UPPER(TRIM(towar)) AS towar,
+            SUM(CASE WHEN UPPER(typ) = 'WYPOŻYCZENIE' THEN ilosc ELSE -ilosc END) AS ilosc,
+            MAX(IF(UPPER(typ) = 'WYPOŻYCZENIE', CAST(data_czas AS STRING), NULL)) AS od_kiedy
+          FROM \`lubas-prod-erp-enovoapi-0.Lubas_WMS_2.wms_dataset\`
+          WHERE UPPER(typ) IN ('WYPOŻYCZENIE', 'ZWROT')
+          GROUP BY osoba, towar
+        ),
+        nazwy AS (
+          SELECT UPPER(TRIM(Kod_WMS)) AS towar, ANY_VALUE(Nazwa_WMS) AS nazwa, ANY_VALUE(Jednostka_miary) AS jm
+          FROM \`lubas-prod-erp-enovoapi-0.Lubas_WMS_2.Towary_kod_P\`
+          GROUP BY towar
+        )
+        SELECT s.osoba, s.towar, COALESCE(n.nazwa, ''), s.ilosc, COALESCE(n.jm, 'szt.'), s.od_kiedy
+        FROM saldo s
+        LEFT JOIN nazwy n USING (towar)
+        WHERE s.ilosc > 0
+        ORDER BY s.osoba, s.towar
+      `;
+      var resLista = BigQuery.Jobs.query({ query: sqlLista, useLegacySql: false }, BQ_PROJECT_ID);
+      var lista = (resLista.rows || []).map(function (row) {
+        return {
+          osoba: String(row.f[0].v || ""),
+          towar: String(row.f[1].v || ""),
+          nazwa: String(row.f[2].v || ""),
+          ilosc: Math.round((parseFloat(row.f[3].v) || 0) * 100) / 100,
+          jm: String(row.f[4].v || "szt."),
+          od_kiedy: String(row.f[5].v || "").substring(0, 16).replace("T", " ")
+        };
+      });
+      // Liczba wypożyczeń i zwrotów z ostatnich 30 dni (do raportu)
+      var statystyki = { wypozyczen_30: 0, zwrotow_30: 0 };
+      try {
+        var sqlStat = `
+          SELECT
+            COUNTIF(UPPER(typ) = 'WYPOŻYCZENIE') AS wyp,
+            COUNTIF(UPPER(typ) = 'ZWROT') AS zwr
+          FROM \`lubas-prod-erp-enovoapi-0.Lubas_WMS_2.wms_dataset\`
+          WHERE UPPER(typ) IN ('WYPOŻYCZENIE', 'ZWROT')
+            AND SAFE_CAST(SUBSTR(CAST(data_czas AS STRING), 1, 10) AS DATE) >= DATE_SUB(CURRENT_DATE('Europe/Warsaw'), INTERVAL 30 DAY)
+        `;
+        var resStat = BigQuery.Jobs.query({ query: sqlStat, useLegacySql: false }, BQ_PROJECT_ID);
+        if (resStat.rows && resStat.rows.length > 0) {
+          statystyki.wypozyczen_30 = parseInt(resStat.rows[0].f[0].v, 10) || 0;
+          statystyki.zwrotow_30 = parseInt(resStat.rows[0].f[1].v, 10) || 0;
+        }
+      } catch (eStat) { zapiszLogDoArkusza("ERROR", "Błąd statystyk wypożyczeń", eStat.toString()); }
+
+      return ContentService.createTextOutput(JSON.stringify({ status: "SUCCESS", wypozyczenia: lista, statystyki: statystyki }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+
+    // ==========================================
     // 4. POBIERANIE NAZWY I JEDNOSTKI MIARY
     // ==========================================
     if (data.akcja === "pobierz_nazwe_towaru") {
