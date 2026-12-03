@@ -173,7 +173,8 @@ function doPost(e) {
         braki: [],
         obszary: [],
         pracownicy: [],
-        rotacja: []
+        rotacja: [],
+        bledy: []
       };
       var magazyn = String(data.magazyn || '').trim();
       var prefiks = pobierzPrefiksMagazynu(magazyn);
@@ -182,22 +183,29 @@ function doPost(e) {
         try {
           var sqlStan = `SELECT * FROM \`lubas-prod-erp-enovoapi-0.Lubas_WMS_2.v_pelny_stan_magazynu\` `;
           if (prefiks) {
-            sqlStan += ` WHERE REGEXP_EXTRACT(CAST(COALESCE(lokalizacja, z_lokalizacji, do_lokalizacji) AS STRING), r'^(\\d{2})') = '` + prefiks + `' `;
+            // aktualna_lokalizacja to lista półek po przecinku, np. "08-23-01-C-01, ŚLUSARNIA OGÓLNA"
+            sqlStan += ` WHERE REGEXP_CONTAINS(CAST(aktualna_lokalizacja AS STRING), r'(^|,\\s*)` + prefiks + `-') `;
           }
           sqlStan += ` LIMIT 2000`;
           var resStan = BigQuery.Jobs.query({ query: sqlStan, useLegacySql: false }, BQ_PROJECT_ID);
           wynikFinalny.stany = parsujWynikiBQ(resStan);
-        } catch(eA) { zapiszLogDoArkusza("ERROR", "Błąd pobierania stanów BQ", eA.toString()); }
+        } catch(eA) { zapiszLogDoArkusza("ERROR", "Błąd pobierania stanów BQ", eA.toString()); wynikFinalny.bledy.push("Stany (v_pelny_stan_magazynu): " + eA.message); }
 
         try {
           var sqlBraki = `SELECT * FROM \`lubas-prod-erp-enovoapi-0.Lubas_WMS_2.v_aktualne_braki_magazynowe\` `;
           if (prefiks) {
-            sqlBraki += ` WHERE REGEXP_EXTRACT(CAST(COALESCE(lokalizacja, z_lokalizacji, do_lokalizacji) AS STRING), r'^(\\d{2})') = '` + prefiks + `' `;
+            // Widok braków nie ma kolumny lokalizacji – bierzemy towary, które kiedykolwiek
+            // leżały na półkach tego magazynu (również te, których stan spadł już do zera).
+            sqlBraki += ` WHERE UPPER(TRIM(towar)) IN (
+              SELECT DISTINCT UPPER(TRIM(towar)) FROM \`lubas-prod-erp-enovoapi-0.Lubas_WMS_2.wms_dataset\`
+              WHERE STARTS_WITH(CAST(do_lokalizacji AS STRING), '` + prefiks + `-')
+                 OR STARTS_WITH(CAST(z_lokalizacji AS STRING), '` + prefiks + `-')
+            ) `;
           }
           sqlBraki += ` LIMIT 1000`;
           var resBraki = BigQuery.Jobs.query({ query: sqlBraki, useLegacySql: false }, BQ_PROJECT_ID);
           wynikFinalny.braki = parsujWynikiBQ(resBraki);
-        } catch(eB) { zapiszLogDoArkusza("ERROR", "Błąd pobierania braków BQ", eB.toString()); }
+        } catch(eB) { zapiszLogDoArkusza("ERROR", "Błąd pobierania braków BQ", eB.toString()); wynikFinalny.bledy.push("Braki (v_aktualne_braki_magazynowe): " + eB.message); }
 
         try {
           var sqlObszary = `
