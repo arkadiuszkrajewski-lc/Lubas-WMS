@@ -10,6 +10,41 @@ var BQ_DATASET_ID        = 'Lubas_WMS_2';
 var BQ_TABLE_ID          = 'wms_dataset'; 
 var SPREADSHEET_USERS_ID = '1XO7B4t49hlOyg3yMews6rV9bkFQRUcCCHsJUIpysT2QU';
 var SHARED_DRIVE_FOTO_ID = '1ICEK6b9DkNdzJvoomDIrgNl2efdMXMdI';
+var LOKALIZACJA_WYPOZYCZONE = 'WYPOŻYCZONE';
+
+// Czy towar ma zaznaczoną "Możliwość wypożyczenia" (kolumna Q w arkuszu Towary kod P).
+// Kolumnę szukamy po nazwie zawierającej "wypo", bo BigQuery może ją zapisać
+// z podkreślnikami zamiast polskich znaków/spacji.
+function czyTowarDoWypozyczenia(kod) {
+  var sql = "SELECT * FROM `lubas-prod-erp-enovoapi-0.Lubas_WMS_2.Towary_kod_P` " +
+            "WHERE UPPER(TRIM(Kod_WMS)) = '" + kod + "' LIMIT 20";
+  var res = BigQuery.Jobs.query({ query: sql, useLegacySql: false }, BQ_PROJECT_ID);
+  var pola = (res.schema && res.schema.fields) || [];
+  var idx = -1;
+  for (var i = 0; i < pola.length; i++) {
+    if (String(pola[i].name).toLowerCase().indexOf("wypo") !== -1) { idx = i; break; }
+  }
+  if (idx === -1) {
+    throw new Error("W tabeli BigQuery Towary_kod_P nie widać kolumny „Możliwość wypożyczenia”. Zaktualizuj schemat tabeli.");
+  }
+  var tak = ["TAK", "T", "1", "TRUE", "PRAWDA", "X", "YES", "Y"];
+  for (var r = 0; r < (res.rows || []).length; r++) {
+    var v = String(res.rows[r].f[idx].v === null ? "" : res.rows[r].f[idx].v).trim().toUpperCase();
+    if (tak.indexOf(v) !== -1) return true;
+  }
+  return false;
+}
+
+// Ile sztuk danego towaru ma aktualnie wypożyczone dana osoba.
+function pobierzWypozyczonePrzez(kod, pracownik) {
+  var sql = "SELECT COALESCE(SUM(CASE WHEN UPPER(typ) = 'WYPOŻYCZENIE' THEN ilosc ELSE -ilosc END), 0) " +
+            "FROM `lubas-prod-erp-enovoapi-0.Lubas_WMS_2.wms_dataset` " +
+            "WHERE UPPER(TRIM(towar)) = '" + kod + "' AND UPPER(typ) IN ('WYPOŻYCZENIE', 'ZWROT') " +
+            "AND LOWER(TRIM(pracownik)) = '" + String(pracownik).toLowerCase().replace(/'/g, "") + "'";
+  var res = BigQuery.Jobs.query({ query: sql, useLegacySql: false }, BQ_PROJECT_ID);
+  var v = (res.rows && res.rows.length > 0) ? parseFloat(res.rows[0].f[0].v) || 0 : 0;
+  return Math.round(v * 100) / 100;
+}
 
 function pobierzPrefiksMagazynu(magazyn) {
   var nazwa = String(magazyn || '').trim().toLowerCase();
@@ -272,7 +307,7 @@ function doPost(e) {
         )
         SELECT polka, SUM(zmiana) AS stan
         FROM Ruchy
-        WHERE UPPER(polka) NOT IN ('DOSTAWCA', 'PRODUKCJA')
+        WHERE UPPER(polka) NOT IN ('DOSTAWCA', 'PRODUKCJA', 'WYPOŻYCZONE')
         GROUP BY polka
         HAVING stan > 0
         ORDER BY stan DESC
@@ -291,12 +326,31 @@ function doPost(e) {
         }
       }
 
+      // Kto ma ten towar wypożyczony
+      var wypozyczenia = [];
+      try {
+        var sqlWyp = `
+          SELECT TRIM(pracownik) AS osoba,
+                 SUM(CASE WHEN UPPER(typ) = 'WYPOŻYCZENIE' THEN ilosc ELSE -ilosc END) AS ilosc
+          FROM \`lubas-prod-erp-enovoapi-0.Lubas_WMS_2.wms_dataset\`
+          WHERE UPPER(TRIM(towar)) = '${kodTowaruSearch}' AND UPPER(typ) IN ('WYPOŻYCZENIE', 'ZWROT')
+          GROUP BY osoba
+          HAVING ilosc > 0
+          ORDER BY osoba
+        `;
+        var resWyp = BigQuery.Jobs.query({ query: sqlWyp, useLegacySql: false }, BQ_PROJECT_ID);
+        (resWyp.rows || []).forEach(function (row) {
+          wypozyczenia.push({ osoba: String(row.f[0].v), ilosc: Math.round((parseFloat(row.f[1].v) || 0) * 100) / 100 });
+        });
+      } catch (eWyp) { zapiszLogDoArkusza("ERROR", "Błąd pobierania wypożyczeń", eWyp.toString()); }
+
       return ContentService.createTextOutput(JSON.stringify({
         status: "SUCCESS",
         kod: kodTowaruSearch,
         nazwa: nazwa,
         suma: Math.round(sumaOgolna * 100) / 100,
-        lokalizacje: lokalizacje
+        lokalizacje: lokalizacje,
+        wypozyczenia: wypozyczenia
       })).setMimeType(ContentService.MimeType.JSON);
     }
 
@@ -378,7 +432,23 @@ function doPost(e) {
     var doLokalizacji = (data.Do_Lokalizacji || "").trim();
     var lokalizacjaRegex = /^\d{2}-\d{2}-\d{2}-[A-Za-z]-\d{2}$/;
 
-    if (typOperacji !== "PRZYJĘCIE" && !lokalizacjaRegex.test(zLokalizacji)) {
+    // Wypożyczalnia: towar "wędruje" między półką a pseudo-lokalizacją WYPOŻYCZONE,
+    // a osoba, która go ma, jest w kolumnie pracownik.
+    if (typOperacji === "WYPOŻYCZENIE") {
+      doLokalizacji = LOKALIZACJA_WYPOZYCZONE;
+    } else if (typOperacji === "ZWROT") {
+      zLokalizacji = LOKALIZACJA_WYPOZYCZONE;
+      if (!lokalizacjaRegex.test(doLokalizacji)) {
+        throw new Error("Półka, na którą wraca towar, musi mieć format: 00-00-00-A-00.");
+      }
+    }
+    if (typOperacji === "WYPOŻYCZENIE" || typOperacji === "ZWROT") {
+      if (!czyTowarDoWypozyczenia(towar)) {
+        throw new Error("Towar " + towar + " nie jest oznaczony jako możliwy do wypożyczenia (kolumna „Możliwość wypożyczenia” w Towary kod P).");
+      }
+    }
+
+    if (typOperacji !== "PRZYJĘCIE" && typOperacji !== "ZWROT" && !lokalizacjaRegex.test(zLokalizacji)) {
       throw new Error("Półka źródłowa musi mieć format: 00-00-00-A-00.");
     }
 
@@ -449,8 +519,14 @@ function doPost(e) {
       }
     };
 
-    var polkaDoArkusza = (wiersz.json.typ === "PRZYJĘCIE") ? wiersz.json.do_lokalizacji : wiersz.json.z_lokalizacji;
-    if (wiersz.json.typ !== "PRZYJĘCIE") {
+    var przychodNaPolke = (wiersz.json.typ === "PRZYJĘCIE" || wiersz.json.typ === "ZWROT");
+    var polkaDoArkusza = przychodNaPolke ? wiersz.json.do_lokalizacji : wiersz.json.z_lokalizacji;
+    if (wiersz.json.typ === "ZWROT") {
+      var wypozyczone = pobierzWypozyczonePrzez(wiersz.json.towar, wiersz.json.pracownik);
+      if (wypozyczone < ilosc) {
+        throw new Error(wiersz.json.pracownik + " ma wypożyczone tylko " + wypozyczone + " szt. towaru " + wiersz.json.towar + ".");
+      }
+    } else if (wiersz.json.typ !== "PRZYJĘCIE") {
       var aktualnyStan = pobierzAktualnyStan(wiersz.json.towar, polkaDoArkusza);
       if (aktualnyStan < ilosc) {
         throw new Error("Brak wystarczającej ilości towaru na półce " + polkaDoArkusza + ". Dostępne: " + aktualnyStan);
@@ -700,7 +776,8 @@ function aktualizujArkuszStanow(kod, polka, typ, ilosc) {
       sheet.appendRow(["KOD TOWARU", "PÓŁKA / LOKALIZACJA", "STAN AKTUALNY"]);
     }
     var dane = sheet.getDataRange().getValues();
-    var zmiana = (typ === "PRZYJĘCIE") ? parseFloat(ilosc) : -parseFloat(ilosc);
+    var przychod = (typ === "PRZYJĘCIE" || typ === "ZWROT");
+    var zmiana = przychod ? parseFloat(ilosc) : -parseFloat(ilosc);
     var znaleziono = false;
     for (var i = 1; i < dane.length; i++) {
       if (dane[i][0] == kod && dane[i][1] == polka) {
@@ -712,7 +789,7 @@ function aktualizujArkuszStanow(kod, polka, typ, ilosc) {
         break;
       }
     }
-    if (!znaleziono && typ === "PRZYJĘCIE") {
+    if (!znaleziono && przychod) {
       sheet.appendRow([kod, polka, ilosc]);
     }
   } catch (err) {}
