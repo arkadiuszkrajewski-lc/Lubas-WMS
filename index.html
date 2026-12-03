@@ -833,6 +833,9 @@
       if(data.status === "SUCCESS") {
         renderujMakietaDashboard(data.stany || [], data.braki || [], data.obszary || [], data.pracownicy || [], data.rotacja || []);
         zaladujRaportWypozyczalni();
+        if (data.bledy && data.bledy.length) {
+          alert("⚠️ Część raportu nie załadowała się (BigQuery):\n\n" + data.bledy.join("\n\n"));
+        }
       } else { 
         alert("❌ SZCZEGÓŁY BŁĘDU Z BIGQUERY:\n" + (data.message || "Nieznany błąd.")); 
       }
